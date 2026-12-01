@@ -1,0 +1,32 @@
+{
+  "cet4": {
+    "name": "大学英语四级 CET-4",
+    "file": "banks/cet4.csv",
+    "description": "来源：kajweb/dict CET4_1（有道真题核心词），1162 词"
+  },
+  "cet6": {
+    "name": "大学英语六级 CET-6",
+    "file": "banks/cet6.csv",
+    "description": "来源：kajweb/dict CET6_1（有道真题核心词），1228 词"
+  },
+  "kaoyan": {
+    "name": "考研英语",
+    "file": "banks/kaoyan.csv",
+    "description": "来源：kajweb/dict KaoYan_1（必考词汇），1340 词"
+  },
+  "ielts": {
+    "name": "雅思 IELTS",
+    "file": "banks/ielts.csv",
+    "description": "来源：kajweb/dict IELTS_2（有道词汇正序版），3427 词"
+  },
+  "toefl": {
+    "name": "托福 TOEFL",
+    "file": "banks/toefl.csv",
+    "description": "来源：kajweb/dict TOEFL_3（新东方词汇），4263 词"
+  },
+  "gre": {
+    "name": "GRE",
+    "file": "banks/gre.csv",
+    "description": "来源：kajweb/dict GRE_3（新东方词汇），6513 词"
+  }
+}

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leximemo"
+version = "0.1.0"
+description = "可调记忆曲线的英语单词记忆系统，接入 MiniMax LLM 生成语境与细粒度评分"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "leximemo contributors" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+leximemo = "leximemo.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
