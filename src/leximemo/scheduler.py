@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .models import MemoryState, ReviewResult, iso, parse_iso, utcnow
 
@@ -40,6 +40,105 @@ class SchedulerConfig:
             raise ValueError("decay 只能是 'power' 或 'exponential'")
         if self.decay_power <= 0:
             raise ValueError("decay_power 必须大于 0")
+
+
+# 记忆曲线控制台：每个参数的展示信息与合法范围（供 UI 与后端校验共用）。
+# kind: float | choice；choices 为选项列表；min/max/step 仅 float 使用。
+PARAM_SPECS: List[Dict[str, Any]] = [
+    {
+        "key": "target_retention", "label": "目标保留率", "kind": "float",
+        "min": 0.50, "max": 0.99, "step": 0.01,
+        "desc": "希望复习时仍能记住的概率。调高→间隔变短、复习更密；调低→间隔变长、更省时间但忘得更多。",
+    },
+    {
+        "key": "decay", "label": "遗忘曲线类型", "kind": "choice",
+        "choices": [
+            {"value": "power", "label": "幂律（推荐，更贴合真实遗忘）"},
+            {"value": "exponential", "label": "指数（衰减更快、更简单）"},
+        ],
+        "desc": "记忆随时间衰减的形状。幂律前期快后期慢，指数是固定比例衰减。",
+    },
+    {
+        "key": "decay_power", "label": "曲线陡峭度", "kind": "float",
+        "min": 0.30, "max": 3.0, "step": 0.05,
+        "desc": "遗忘曲线的陡峭程度。越大→忘得越快、复习越密；仅在幂律曲线下生效。",
+    },
+    {
+        "key": "growth", "label": "成功增长系数", "kind": "float",
+        "min": 0.50, "max": 4.0, "step": 0.1,
+        "desc": "答对之后记忆稳定性的增长幅度。越大→间隔拉得越长、复习越少；觉得太轻松可调高。",
+    },
+    {
+        "key": "lapse_factor", "label": "遗忘保留比例", "kind": "float",
+        "min": 0.05, "max": 0.90, "step": 0.05,
+        "desc": "选「忘了」后保留多少稳定性。越小→惩罚越重、更快再见；调高则忘一次影响小一些。",
+    },
+    {
+        "key": "min_stability", "label": "最小稳定性（天）", "kind": "float",
+        "min": 0.10, "max": 7.0, "step": 0.05,
+        "desc": "稳定性下限，也就是最短复习间隔。防止刚学的词间隔被压得过短。",
+    },
+    {
+        "key": "max_interval_days", "label": "最长间隔（天）", "kind": "float",
+        "min": 30, "max": 1095, "step": 5,
+        "desc": "复习间隔的上限，防止记得很好的词隔太久才出现。",
+    },
+    {
+        "key": "interference_weight", "label": "混淆惩罚权重", "kind": "float",
+        "min": 0.0, "max": 3.0, "step": 0.1,
+        "desc": "LLM 判定近义词混淆时，对难度的加重程度。设 0 表示忽略混淆，只按对错排期。",
+    },
+]
+
+
+def default_config_dict() -> Dict[str, Any]:
+    """返回默认配置的可序列化字典。"""
+    return asdict(SchedulerConfig())
+
+
+def normalize_config(raw: Dict[str, Any]) -> Tuple[SchedulerConfig, List[str]]:
+    """把用户输入的配置字典校验、裁剪到合法范围，返回 (配置, 被修正的字段说明列表)。
+
+    未提供的字段沿用默认值；未知字段忽略。任何用户输入都不会让构造抛异常。
+    """
+    defaults = default_config_dict()
+    merged = dict(defaults)
+    fixed: List[str] = []
+    spec_by_key = {s["key"]: s for s in PARAM_SPECS}
+
+    for key, spec in spec_by_key.items():
+        if key not in raw:
+            continue
+        value = raw[key]
+        if spec["kind"] == "choice":
+            allowed = [c["value"] for c in spec["choices"]]
+            if value in allowed:
+                merged[key] = value
+            else:
+                fixed.append(f"{spec['label']} 值无效，已恢复默认")
+        else:
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                fixed.append(f"{spec['label']} 不是数字，已恢复默认")
+                continue
+            low, high = spec["min"], spec["max"]
+            if not math.isfinite(num):
+                fixed.append(f"{spec['label']} 不是有效数字，已恢复默认")
+                continue
+            if num < low or num > high:
+                fixed.append(f"{spec['label']} 已限制在 {low}–{high} 之间")
+            merged[key] = round(clamp(num, low, high), 4)
+
+    # SchedulerConfig 的 __post_init__ 仍做最终守卫（保留率 0-1、decay 枚举等）
+    try:
+        config = SchedulerConfig(**{
+            f.name: merged[f.name] for f in fields(SchedulerConfig)
+        })
+    except ValueError:
+        config = SchedulerConfig()
+        fixed.append("配置无法应用，已恢复全部默认值")
+    return config, fixed
 
 
 class Scheduler:

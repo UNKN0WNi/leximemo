@@ -79,6 +79,22 @@ class StorageTests(unittest.TestCase):
         self.store.cache_set("k", '{"ok": true}')
         self.assertEqual(self.store.cache_get("k"), '{"ok": true}')
 
+    def test_scheduler_config_persistence_and_reset(self):
+        self.assertIsNone(self.store.get_scheduler_config())
+        self.store.set_scheduler_config({"growth": 2.2, "target_retention": 0.95})
+        self.assertEqual(
+            self.store.get_scheduler_config(), {"growth": 2.2, "target_retention": 0.95}
+        )
+        # 重新打开同一个库，配置仍在
+        reopened = Store(self.path)
+        self.assertEqual(reopened.get_scheduler_config()["growth"], 2.2)
+        reopened.reset_scheduler_config()
+        self.assertIsNone(reopened.get_scheduler_config())
+
+    def test_scheduler_config_bad_json_returns_none(self):
+        self.store.set_setting("scheduler_config", "not-json")
+        self.assertIsNone(self.store.get_scheduler_config())
+
 
 if __name__ == "__main__":
     unittest.main()

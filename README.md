@@ -1,44 +1,23 @@
 # leximemo
 
-> 一个可自己调参的英语单词记忆系统内核，用 MiniMax LLM 补上传统记忆曲线缺失的「语义语境」和「主观评分」。
+一个可以自己掌控记忆曲线的背单词工具。
 
-很多背单词软件的问题不在「复习间隔」本身，而在于：
+普通背单词软件把复习间隔写死（1 天 / 2 天 / 4 天 / 7 天……），你只能被动接受；leximemo 把复习节奏的决定权交给你——**每个影响间隔的参数都可以在网页里直接调整，并实时看到效果**。
 
-1. 曲线写死在代码里（1 天 / 2 天 / 4 天 / 7 天……），你无法按自己的遗忘速度改；
-2. 只按「认识 / 不认识」二值判断，忽略了 `abundant` 和 `plentiful` 这类**近义词干扰**；
-3. 卡片只有「单词 → 释义」，缺少**例句、语境、助记**，记住的是孤立符号而不是可用词汇；
-4. 评分依赖用户自评，容易「假性熟悉」。
-
-`leximemo` 把「排期」和「内容/评分」拆开：
-
-- **排期层**：本地运行的 DSR/FSRS 风格调度器，所有衰减系数、目标保留率、难度权重都暴露成参数；
-- **智能层**：MiniMax LLM 负责生成例句/助记/干扰项，并对用户的回忆答案做细粒度评分，评分结果再回流到调度器。
+如果你愿意接一个 MiniMax API Key，它还能生成例句、助记和你的中文回忆评分，帮忙判断「是真记住了，还是只是和近义词搞混了」。
 
 ---
 
-## 三条可选方案
+## 功能一览
 
-| 方案 | 核心机制 | 优点 | 代价 | 适合谁 |
-| --- | --- | --- | --- | --- |
-| **A. 纯本地可调曲线** | FSRS/DSR：难度 D、稳定性 S、可提取性 R，指数/幂律遗忘可选 | 完全离线、零成本、数据私有；参数全部可改 | 不理解语义混淆，例句要自己录 | 想要「完全掌控算法」的人 |
-| **B. FSRS + LLM 语义干扰因子（推荐）** | A 的基础上，用 LLM 给近义词混淆度打分，动态压低 S、抬高 D | 解决「认识但用错」；例句/助记自动生成 | 每次生成需少量 token，需缓存 | 大多数人，成本与效果平衡 |
-| **C. LLM 导师主导** | LLM 动态出情境题、判分、解释；SRS 只负责决定何时出现 | 最个性化，最接近真人老师 | token 消耗高、响应依赖网络 | 高强度冲刺、愿意付费 |
-
-本仓库默认实现 **方案 B**，并且可以一键退化成方案 A（不填 API Key 即走离线兜底内容）。
-
-### 方案 B 的数据流
-
-```mermaid
-flowchart LR
-    A[导入单词] --> B(本地调度器<br/>D/S/R 状态)
-    B --> C{今天到期?}
-    C -->|否| Z[跳过]
-    C -->|是| D[LMiniMax 生成<br/>例句/助记/干扰项]
-    D --> E[用户作答]
-    E --> F[MiniMax 细粒度评分<br/>correctness / confusion]
-    F --> G[更新 D、S<br/>计算下次 due]
-    G --> B
-```
+- 📈 **可自定义的记忆曲线**：8 个参数随你调，每个都有通俗说明和安全范围，一键恢复默认
+- 📚 **六套内置词库**：CET-4、CET-6、考研、雅思、托福、GRE，约 1.8 万词，可随时切换
+- 🔊 **真人发音**：点击喇叭图标朗读，调用 MiniMax 语音合成并本地缓存
+- 🧠 **例句与助记**：按需生成例句、翻译、助记词和易混词
+- ✍️ **中文回忆评分**：写下你的回忆，LLM 判断正确度和混淆度，让排期更贴近真实掌握程度
+- 🎯 **每日新词额度**：自己定每天背多少新词，复习词不受限制
+- 🗑️ **太简单不再复习**：一键把已掌握的词永久移出队列，随时可恢复
+- 🔒 **本地存储**：所有学习进度存在你自己的电脑上，不上传
 
 ---
 
@@ -48,138 +27,114 @@ flowchart LR
 cd leximemo
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e .
-
-# 方案 A：不配 Key 也能跑（使用内置兜底例句）
-python -m leximemo.cli init-db
-python -m leximemo.cli banks              # 列出并导入内置词库
-python -m leximemo.cli due --bank ielts   # 只看雅思词库
-python -m leximemo.cli import examples/words.csv   # 可选：导入自定义词库
-python -m leximemo.cli due
-python -m leximemo.cli review abundant 3 --answer "大量的"
-python -m leximemo.cli retire abundant    # 太简单：永久移出复习队列
-python -m leximemo.cli retire abundant --restore
-python -m leximemo.cli demo
-
-# 方案 B：接 MiniMax
-cp .env.example .env
-# 编辑 .env 填入 MINIMAX_API_KEY
-python -m leximemo.cli enrich abundant
-python -m leximemo.cli review plentiful 2 --answer "充足的"
-
-# 测试
-python -m unittest discover -s tests -v
+python webui.py
 ```
 
-CLI 会读取当前目录的 `.env`（也可用系统环境变量），**不会把 Key 写进数据库或日志**。
+浏览器打开 **http://127.0.0.1:8765** 即可开始背单词。网页版只监听本机，不会对外暴露。
 
-### 本地网页版
+### 可选：接入 MiniMax
+
+不填 API Key 也能正常背单词（例句用内置兜底内容）。想要真人发音、智能例句和作答评分时：
 
 ```bash
-python webui.py --host 127.0.0.1 --port 8765
-# 浏览器打开 http://127.0.0.1:8765
+cp .env.example .env
+# 用文本编辑器打开 .env，填入 MINIMAX_API_KEY
+python webui.py
 ```
 
-网页版只监听本机，API Key 只在服务端读取、不会下发到浏览器。
+Key 只在服务端读取，不会发送到浏览器；生成的内容会缓存，同一个词不会重复计费。
 
-- **词库选择**：顶部下拉框可在「全部词库 / 大学英语四级 CET-4 / 大学英语六级 CET-6 / 雅思 IELTS / 托福 TOEFL / 考研 / GRE」之间切换，切换后立即生效并记住选择。内置词库定义在 `banks/manifest.json`，首次启动自动导入；同一个单词可以同时属于多个词库。内置词库数据来自开源项目 [kajweb/dict](https://github.com/kajweb/dict)（有道/新东方的真题核心词与新东方词汇），共约 1.8 万词，转换脚本为 `tools/build_banks.py`，如需更新词库运行 `python tools/build_banks.py` 后删除数据库重新导入即可。
-- **每天新词**：顶部可设置额度（默认 10，范围 0–500）。到期的复习词不受额度限制，当天已学新词达到额度后不再引入新词。
-- **评分按钮**：中文主标签「忘了 / 吃力 / 记住 / 轻松」，鼠标悬停可看到各自对记忆状态的影响；「显示释义」默认隐藏，点一下才展开。
-- **发音与例句**：喇叭图标调用 MiniMax `speech-2.8-turbo` 生成 MP3 并缓存，接口固定 `language_boost: "English"` 并使用英语音色，避免自动识别成西班牙语等其他语种；「LLM 例句/助记」生成例句、翻译、助记和易混词。
-- **太简单 · 不再复习**：确认后把单词永久移出复习队列；被移除的词不再进入任何词库的待背列表，页面底部的「已永久移除」区域可以一键恢复。
+### 命令行
 
-### 评分等级
+喜欢终端的话，也可以用命令行背：
 
-`review <word> <rating>` 中 rating 为 1–4：
+```bash
+python -m leximemo.cli init-db                    # 初始化（网页版会自动做）
+python -m leximemo.cli banks                      # 查看词库
+python -m leximemo.cli due --bank ielts           # 列出雅思到期单词
+python -m leximemo.cli review abundant 3 --answer "大量的"
+python -m leximemo.cli retire abundant            # 太简单，永久移除
+python -m leximemo.cli retire abundant --restore  # 恢复
+```
 
-| 值 | 含义 | 对记忆状态的影响 |
+---
+
+## 记忆曲线控制台
+
+网页顶部点开「**记忆曲线控制台**」，就能看到全部 8 个参数。每个参数都写明了含义、调大调小的影响、取值范围和默认值，改完点「保存设置」即对之后的复习生效：
+
+| 参数 | 作用 | 默认值 |
 | --- | --- | --- |
-| 1 | Again / 完全忘了 | S 大幅下降、D 上升、lapses +1 |
-| 2 | Hard / 想起来了但很吃力 | S 小幅上升、D 微升 |
-| 3 | Good / 正常回忆 | S 稳定增长 |
-| 4 | Easy / 脱口而出 | S 快速增长、D 微降 |
+| 目标保留率 | 希望复习时还记得的概率；越高越密 | 0.90 |
+| 遗忘曲线类型 | 幂律（推荐）或指数衰减 | 幂律 |
+| 曲线陡峭度 | 忘得有多快 | 1.0 |
+| 成功增长系数 | 答对后间隔拉长多少 | 1.6 |
+| 遗忘保留比例 | 答错后还剩多少记忆强度 | 0.35 |
+| 最小稳定性（天） | 最短复习间隔 | 0.25 |
+| 最长间隔（天） | 复习间隔上限 | 365 |
+| 混淆惩罚权重 | 近义词混淆对难度的影响 | 0.8 |
 
-传 `--answer` 时，rating 会先由 MiniMax 的评分结果校准，再进入调度器。
+调乱了也不怕，点「**恢复默认值**」一键还原。参数只影响之后的排期，不会回退重算已经安排好的到期时间。
 
 ---
 
-## 目录结构
+## 内置词库
 
-```
-leximemo/
-├── README.md                  # 本文件：方案对比 + 快速开始
-├── pyproject.toml
-├── .env.example
-├── docs/
-│   ├── DESIGN.md              # 记忆模型公式、参数、数据模型、演进路线
-│   └── API_MINIMAX.md         # MiniMax 接入细节与 curl 示例
-├── banks/
-│   ├── manifest.json          # 内置词库清单（id / 名称 / CSV 路径）
-│   ├── cet4.csv / cet6.csv / ielts.csv / toefl.csv / kaoyan.csv / gre.csv
-│   │                              # 由开源词库 kajweb/dict 转换而来
-├── tools/
-│   └── build_banks.py         # 从开源词库重建 6 个 CSV 的转换脚本
-├── src/leximemo/
-│   ├── models.py              # Word / MemoryState / ReviewLog
-│   ├── scheduler.py           # 可配置遗忘曲线与调度逻辑
-│   ├── storage.py             # SQLite 持久化 + 词库关系 + LLM/音频缓存
-│   ├── banks.py               # 词库清单加载与首次导入
-│   ├── prompts.py             # 提示词模板
-│   ├── llm.py                 # MiniMax OpenAI 兼容客户端（标准库实现）
-│   ├── tts.py                 # MiniMax 语音合成（T2A v2）
-│   └── cli.py                 # 命令行入口与 demo
-├── examples/words.csv
-├── webui.py                   # 本地网页版入口
-└── tests/
-    ├── test_scheduler.py / test_storage.py / test_llm.py
-    ├── test_tts.py / test_banks.py
+| 词库 | 词数 | 来源 |
+| --- | --- | --- |
+| CET-4 | 1162 | 有道真题核心词 |
+| CET-6 | 1228 | 有道真题核心词 |
+| 考研英语 | 1340 | 必考词汇 |
+| 雅思 IELTS | 3427 | 有道词汇 |
+| 托福 TOEFL | 4263 | 新东方词汇 |
+| GRE | 6513 | 新东方词汇 |
+
+词库数据来自开源项目 [kajweb/dict](https://github.com/kajweb/dict)，同一个词可能同时出现在多个词库里，但只会共享一份学习进度。
+
+想导入自己的词库？准备一个 CSV 文件，列为 `term,meaning,phonetic,tags`，然后：
+
+```bash
+python -m leximemo.cli import 你的词库.csv
 ```
 
-核心逻辑只依赖 Python 标准库；`requests`/`openai` 都不是必需项，方便你直接读源码改算法。
+---
+
+## 背单词时怎么操作
+
+1. 顶部选词库、设定每天新词数量。
+2. 卡片上先点喇叭听发音，在脑子里回想中文意思——**释义默认是藏起来的**，点「显示释义」才看得到。
+3. 想更严格的话，在输入框写下你的中文回忆，系统会用 MiniMax 帮你评分。
+4. 根据掌握程度点「忘了 / 吃力 / 记住 / 轻松」，系统据此安排下次复习。
+5. 觉得某个词太简单？点「太简单 · 不再复习」，它就永久退出队列（可在页面底部恢复）。
 
 ---
 
-## 为什么参数要开放
+## 你的数据在哪里
 
-`src/leximemo/scheduler.py` 里的 `SchedulerConfig` 就是你的「记忆曲线控制台」：
+所有学习进度都保存在项目目录下的 **`leximemo.db`**（SQLite 数据库），包括每个词的难度、记忆强度、复习次数、每次评分记录和你的设置。
 
-```python
-SchedulerConfig(
-    target_retention=0.90,   # 目标保留率：越高复习越密
-    decay="power",           # power=(1+t/S)^-p 或 exponential=exp(-p*t/S)
-    decay_power=1.0,         # 遗忘曲线陡峭程度
-    growth=1.6,              # 成功回忆后稳定性增长系数
-    lapse_factor=0.35,       # 遗忘后稳定性保留比例
-    interference_weight=0.8, # LLM 语义混淆对稳定性的惩罚权重
-)
-```
-
-改一个数，跑 `python -m leximemo.cli demo`，就能看到复习间隔怎么变。这正是现有软件不给你做的事。
+- 这个文件**只在你本机**，不会上传，换设备不会自动同步——想备份的话直接复制这个文件即可。
+- 它已加入 `.gitignore`，不会被提交到 Git 仓库。
+- API Key 存在 `.env` 里，也已被忽略，不会进仓库。
 
 ---
 
-## 隐私与成本
+## 常见问题
 
-- 学习状态、复习日志、用户答案默认**全部存在本地 SQLite**（`leximemo.db`）。
-- 只有调用 LLM 时才把「当前单词 + 你的答案」发给 MiniMax；可以在 `llm.py` 里关闭上传用户答案，只让 LLM 生成例句。
-- LLM 结果入缓存，同一个单词不会重复付费；`enrich --refresh` 才强制重新生成。
-- 没有 API Key 时，所有 LLM 方法返回确定性的本地兜底内容，**功能不中断**。
+**不填 API Key 能用吗？**
+能。排期、词库、进度、释义隐藏这些都是本地功能，完全不受影响；只是发音和例句会退化为浏览器朗读和内置兜底内容。
+
+**参数改错了怎么办？**
+点控制台里的「恢复默认值」。
+
+**词太多，一天背不完？**
+顶部「每天新词」可以调小；到期的复习词不受这个额度限制。
+
+**删掉的词能找回来吗？**
+能，页面底部「已永久移除」区域一键恢复。
 
 ---
-
-## 路线图
-
-- [x] DSR/FSRS 风格调度核心，参数全开放
-- [x] MiniMax OpenAI 兼容客户端、JSON 输出、缓存、离线兜底
-- [x] CLI 与可复现 demo
-- [x] 本地 Web UI（标准库 http.server，仅监听 127.0.0.1）
-- [x] 内置词库（CET4/CET6/雅思/托福/考研/GRE）与词库选择
-- [x] 「太简单」永久移除与恢复
-- [ ] 参数优化器：用自己的复习日志拟合 D/S 参数
-- [ ] 多模型后端（Anthropic 兼容协议、本地 Ollama）
-- [ ] 导入 Anki 牌组 / 导出复习统计
-
-欢迎提 issue 和 PR；如果要改算法，请先改 `SchedulerConfig` 而不是硬编码系数。
 
 ## License
 
-MIT
+MIT。词库数据来自 [kajweb/dict](https://github.com/kajweb/dict)，按其仓库说明使用。

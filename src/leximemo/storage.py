@@ -334,6 +334,25 @@ class Store:
             )
             conn.commit()
 
+    def get_scheduler_config(self) -> Optional[Dict]:
+        """读取用户保存的记忆曲线配置；未保存过返回 None。"""
+        raw = self.get_setting("scheduler_config")
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except (ValueError, TypeError):
+            return None
+
+    def set_scheduler_config(self, config: Dict) -> None:
+        self.set_setting("scheduler_config", json.dumps(config, ensure_ascii=False))
+
+    def reset_scheduler_config(self) -> None:
+        with closing(self._conn()) as conn:
+            conn.execute("DELETE FROM settings WHERE key='scheduler_config'")
+            conn.commit()
+
     def count_new_words_today(self) -> int:
         """今日已学习的新词数：区间为 0 的复习日志即首次学习。"""
         today = datetime.now().astimezone().date()

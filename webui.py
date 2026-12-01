@@ -4,9 +4,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Tuple
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent
@@ -15,7 +17,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from leximemo.banks import bank_options, sync_builtin_banks  # noqa: E402
 from leximemo.llm import MiniMaxClient  # noqa: E402
 from leximemo.models import MemoryState, ReviewLog, iso, parse_iso, utcnow  # noqa: E402
-from leximemo.scheduler import Scheduler, SchedulerConfig, calibrate_rating  # noqa: E402
+from leximemo.scheduler import (  # noqa: E402
+    PARAM_SPECS, Scheduler, calibrate_rating, default_config_dict, normalize_config,
+)
 from leximemo.storage import Store  # noqa: E402
 from leximemo.tts import MiniMaxTTS, TTSError  # noqa: E402
 
@@ -72,6 +76,20 @@ HTML = r"""<!DOCTYPE html>
   .retired-list { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
   .retired-item { font-size:12px; background:#f1f5f9; padding:5px 9px; border-radius:8px; }
   .retired-item button { padding:2px 7px; font-size:11px; margin-left:5px; }
+  .tune-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px 20px; margin-top:12px; }
+  @media (max-width:640px){ .tune-grid { grid-template-columns:1fr; } }
+  .tune-field { background:#f8fafc; border:1px solid var(--line); border-radius:9px; padding:10px 12px; }
+  .tune-field label { display:block; font-size:13px; font-weight:600; }
+  .tune-field .desc { font-size:11px; color:var(--muted); line-height:1.5; margin:5px 0 7px; min-height:32px; }
+  .tune-field .input-line { display:flex; align-items:center; gap:8px; }
+  .tune-field input[type=number], .tune-field select { width:92px; padding:5px 7px; border:1px solid var(--line); border-radius:7px; font-size:13px; background:#fff; }
+  .tune-field select { width:100%; }
+  .tune-field .def { font-size:11px; color:var(--muted); }
+  .tune-actions { display:flex; gap:8px; align-items:center; margin-top:14px; }
+  .tune-actions button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .tune-actions button.primary:hover { color:#fff; filter:brightness(.95); }
+  .tune-status { font-size:12px; color:var(--muted); margin-left:4px; }
+  .badge-custom { font-size:11px; background:#fef3c7; color:#92400e; padding:2px 7px; border-radius:6px; margin-left:8px; }
 </style>
 </head>
 <body>
@@ -103,6 +121,16 @@ HTML = r"""<!DOCTYPE html>
       <li><b>太简单 · 不再复习</b>：确认后把这个词永久移出复习队列，不再出现在待背列表；可在下方「已永久移除」里恢复。</li>
     </ul>
   </details>
+  <details class="guide" id="tuneBox">
+    <summary>记忆曲线控制台 — 自定义复习节奏<span id="tuneBadge"></span></summary>
+    <div id="tuneGrid" class="tune-grid"></div>
+    <div class="tune-actions">
+      <button class="primary" onclick="saveScheduler()">保存设置</button>
+      <button onclick="resetScheduler()" title="把所有参数恢复到系统默认值">恢复默认值</button>
+      <span class="tune-status" id="tuneStatus"></span>
+    </div>
+    <div class="note">修改参数后对之后的复习立即生效；已经排好的到期时间不会回退重算。</div>
+  </details>
   <details class="guide" id="retiredBox" hidden>
     <summary>已永久移除的单词（<span id="retiredCount">0</span> 个）— 点此展开 / 恢复</summary>
     <div class="retired-list" id="retiredList"></div>
@@ -131,12 +159,63 @@ function fillRetired(state) {
   ).join('');
 }
 
+function fillScheduler(state) {
+  const sched = state.scheduler;
+  if (!sched) return;
+  const cfg = sched.config, specs = sched.specs || [];
+  document.getElementById('tuneBadge').innerHTML = sched.custom
+    ? '<span class="badge-custom">已自定义</span>' : '';
+  document.getElementById('tuneGrid').innerHTML = specs.map(s => {
+    let input;
+    if (s.kind === 'choice') {
+      input = `<select data-key="${s.key}">` + s.choices.map(o =>
+        `<option value="${esc(o.value)}"${String(cfg[s.key]) === o.value ? ' selected' : ''}>${esc(o.label)}</option>`
+      ).join('') + `</select>`;
+    } else {
+      input = `<div class="input-line"><input type="number" data-key="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${esc(cfg[s.key])}"><span class="def">默认 ${esc(s.min)}–${esc(s.max)}</span></div>`;
+    }
+    return `<div class="tune-field"><label>${esc(s.label)}</label><div class="desc">${esc(s.desc)}</div>${input}</div>`;
+  }).join('');
+}
+
+function readScheduler() {
+  const out = {};
+  document.querySelectorAll('#tuneGrid [data-key]').forEach(el => {
+    const key = el.dataset.key;
+    out[key] = el.tagName === 'SELECT' ? el.value : (el.value === '' ? null : Number(el.value));
+  });
+  return out;
+}
+
+function tuneMsg(text) {
+  document.getElementById('tuneStatus').textContent = text;
+}
+
+async function saveScheduler() {
+  tuneMsg('保存中…');
+  const res = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({scheduler_config: readScheduler()})});
+  const data = await res.json();
+  if (!data.ok) { tuneMsg('保存失败：' + (data.message || '未知错误')); return; }
+  tuneMsg((data.fixed && data.fixed.length ? '已修正：' + data.fixed.join('；') : '已保存') );
+  await load();
+}
+
+async function resetScheduler() {
+  if (!confirm('确定把所有记忆曲线参数恢复为默认值吗？')) return;
+  await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({reset_scheduler: true})});
+  tuneMsg('已恢复默认值');
+  await load();
+}
+
 async function load() {
   const state = await (await fetch('/api/state')).json();
   const input = limitInput();
   if (document.activeElement !== input) input.value = state.settings.daily_new_limit;
   fillBanks(state);
   fillRetired(state);
+  fillScheduler(state);
   document.getElementById('stats').textContent =
     `词库 ${bankSelect().selectedOptions[0]?.text || '全部'} · 单词 ${state.stats.active}`
     + ` · 待背 ${state.stats.queue}（复习 ${state.stats.queue_review} / 新词 ${state.stats.queue_new}）`
@@ -275,6 +354,15 @@ def _daily_limit(store) -> int:
     return max(0, min(500, value))
 
 
+def _effective_config(store) -> Tuple[dict, bool]:
+    """返回 (当前生效配置, 是否为用户自定义)。未保存过则为默认值。"""
+    raw = store.get_scheduler_config()
+    if raw is None:
+        return default_config_dict(), False
+    config, _ = normalize_config(raw)
+    return asdict(config), True
+
+
 def _active_bank(store) -> str:
     """返回当前词库 id；空串表示全部词库。无效值回退为全部。"""
     bank = (store.get_setting("active_bank", "") or "").strip()
@@ -323,9 +411,11 @@ def _state(server) -> dict:
         "new_today": new_today,
         "llm": "在线" if _client(store).available else "离线兜底",
     })
+    config, custom = _effective_config(store)
     return {
         "stats": stats,
         "settings": {"daily_new_limit": limit, "active_bank": bank},
+        "scheduler": {"config": config, "custom": custom, "specs": PARAM_SPECS},
         "banks": bank_options(store),
         "retired": [w.term for w in store.list_retired()],
         "due": due,
@@ -356,7 +446,9 @@ def _review(server, payload: dict) -> dict:
         hint = grade.get("hint", "")
         rating = calibrate_rating(correctness, confusion)
         source = "llm"
-    scheduler = Scheduler(SchedulerConfig())
+    config_raw, _ = _effective_config(store)
+    config, _fixed = normalize_config(config_raw)
+    scheduler = Scheduler(config)
     before = scheduler.next_interval(state) if state.reps else 0.0
     result = scheduler.review(state, rating, now=now, confusion=confusion, source=source)
     store.save_state(state)
@@ -435,9 +527,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(audio, "audio/mpeg")
         elif path == "/api/settings":
+            config, custom = _effective_config(self.server.store)
             self._json({
                 "daily_new_limit": _daily_limit(self.server.store),
                 "active_bank": _active_bank(self.server.store),
+                "scheduler": {"config": config, "custom": custom, "specs": PARAM_SPECS},
                 "banks": bank_options(self.server.store),
             })
         else:
@@ -476,6 +570,21 @@ class Handler(BaseHTTPRequestHandler):
                     bank = ""
                 store.set_setting("active_bank", bank)
                 result["active_bank"] = bank
+            if payload.get("reset_scheduler"):
+                store.reset_scheduler_config()
+                result["scheduler_reset"] = True
+                result["scheduler"] = {"config": default_config_dict(), "custom": False,
+                                       "specs": PARAM_SPECS}
+            elif "scheduler_config" in payload:
+                raw = payload.get("scheduler_config")
+                if not isinstance(raw, dict):
+                    self._json({"ok": False, "message": "配置格式无效"}, 400)
+                    return
+                config, fixed = normalize_config(raw)
+                store.set_scheduler_config(asdict(config))
+                result["fixed"] = fixed
+                result["scheduler"] = {"config": asdict(config), "custom": True,
+                                       "specs": PARAM_SPECS}
             self._json(result)
         else:
             self._json({"error": "not found"}, 404)

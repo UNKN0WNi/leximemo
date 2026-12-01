@@ -10,9 +10,12 @@ from leximemo.scheduler import (
     AGAIN,
     EASY,
     GOOD,
+    PARAM_SPECS,
     Scheduler,
     SchedulerConfig,
     calibrate_rating,
+    default_config_dict,
+    normalize_config,
 )
 
 
@@ -81,6 +84,48 @@ class SchedulerTests(unittest.TestCase):
             SchedulerConfig(target_retention=1.2)
         with self.assertRaises(ValueError):
             SchedulerConfig(decay="linear")
+
+
+class ConfigConsoleTests(unittest.TestCase):
+    """记忆曲线控制台：参数元数据与用户配置的校验。"""
+
+    def test_specs_match_config_fields_with_descriptions(self):
+        keys = {s["key"] for s in PARAM_SPECS}
+        self.assertEqual(keys, set(default_config_dict().keys()))
+        for spec in PARAM_SPECS:
+            self.assertTrue(spec["label"] and spec["desc"], spec["key"])
+            if spec["kind"] == "float":
+                self.assertLess(spec["min"], spec["max"], spec["key"])
+            else:
+                self.assertTrue(spec["choices"], spec["key"])
+
+    def test_normalize_clamps_and_ignores_unknown(self):
+        config, fixed = normalize_config({
+            "target_retention": 5.0, "growth": -2, "decay": "linear",
+            "unknown_field": 123,
+        })
+        self.assertAlmostEqual(config.target_retention, 0.99)
+        self.assertAlmostEqual(config.growth, 0.5)
+        self.assertEqual(config.decay, "power")
+        self.assertEqual(len(fixed), 3)
+
+    def test_normalize_partial_uses_defaults(self):
+        config, fixed = normalize_config({"growth": 2.5})
+        self.assertEqual(config.growth, 2.5)
+        self.assertEqual(config.decay, "power")
+        self.assertEqual(fixed, [])
+
+    def test_normalize_never_raises_on_garbage(self):
+        for value in (None, "abc", float("nan"), [1, 2]):
+            config, fixed = normalize_config({"max_interval_days": value})
+            self.assertIsInstance(config, SchedulerConfig)
+            self.assertTrue(fixed)
+
+    def test_custom_config_changes_interval(self):
+        base = Scheduler(normalize_config({})[0])
+        strict = Scheduler(normalize_config({"target_retention": 0.99})[0])
+        state = MemoryState(word_id="w", stability=5.0, reps=1, last_review=iso(utcnow()))
+        self.assertLess(strict.next_interval(state), base.next_interval(state))
 
 
 if __name__ == "__main__":
