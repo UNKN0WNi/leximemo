@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -52,6 +53,12 @@ HTML = r"""<!DOCTYPE html>
   .meaning { color:var(--muted); margin-top:4px; }
   .meta { font-size:12px; color:var(--muted); margin-top:6px; }
   input[type=text] { width:100%; padding:9px 11px; border:1px solid var(--line); border-radius:8px; margin-top:12px; font-size:14px; }
+  .answer-line { display:flex; gap:8px; align-items:flex-end; margin-top:12px; }
+  .answer-line input[type=text] { flex:1; margin-top:0; }
+  button.judge { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.judge:hover, button.judge:disabled { color:#fff; opacity:.75; }
+  .hint button.next-card { display:block; margin-top:10px; background:var(--accent); color:#fff; border-color:var(--accent); }
+  .hint button.next-card:hover { color:#fff; opacity:.85; }
   .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
   button { border:1px solid var(--line); background:#fff; border-radius:8px; padding:8px 14px; cursor:pointer; font-size:14px; }
   button:hover { border-color:var(--accent); color:var(--accent); }
@@ -110,7 +117,9 @@ HTML = r"""<!DOCTYPE html>
   <details class="guide">
     <summary>评分按钮是什么意思？点这里看说明</summary>
     <ul>
-      <li><b>忘了 Again</b>：完全没印象，稳定性大幅下降，明天附近再见。</li>
+      <li><b>结果里的 R / D / S</b>：R 是回忆率（复习前能想起这个词的把握，越接近 1 越容易），D 是难度（越高越难记），S 是稳定性（大约多久后会开始遗忘，越大间隔越长）；三者一起决定下次复习时间。</li>
+      <li><b>中文回忆 + 提交判断</b>：在输入框写下你回忆出的中文意思，点「提交判断 →」，LLM 会判断正确度与混淆度并自动决定复习间隔；结果会一直保留在卡片上，看完点「继续下一个 →」再进入下一批。写回忆时四个手动按钮会暂停使用，清空输入框即可恢复。</li>
+      <li><b>忘了 Again</b>：不写回忆时的手动评分——完全没印象，稳定性大幅下降，明天附近再见。</li>
       <li><b>吃力 Hard</b>：想了很久才想起来，间隔小幅增加。</li>
       <li><b>记住 Good</b>：正常回忆，按你的记忆曲线推进。</li>
       <li><b>轻松 Easy</b>：秒答且会用，间隔大幅拉长。</li>
@@ -241,7 +250,10 @@ async function load() {
       <div class="row"><button class="mini" onclick="reveal(this)">显示释义</button></div>
       <div class="meaning" hidden>${esc(w.meaning)}</div>
       <div class="meta">难度 D=${esc(w.difficulty)} · 稳定性 S=${esc(w.stability)} 天 · 上次间隔 ${esc(w.interval)} 天</div>
-      <input type="text" class="answer" placeholder="写下你的中文回忆（可选，填了会用 LLM 评分）">
+      <div class="answer-line">
+        <input type="text" class="answer" placeholder="写下你的中文回忆（可选，填了点右侧提交判断）">
+        <button class="judge" title="提交中文回忆，让 LLM 判断正确度与混淆度并据此安排复习" onclick="judge('${esc(w.term)}',this)">提交判断 →</button>
+      </div>
       <div class="row">
         <button class="r1" title="完全没印象，明天附近再见" onclick="review('${esc(w.term)}',1)">忘了 <small>Again</small></button>
         <button title="想了很久才想起来，间隔小幅增加" onclick="review('${esc(w.term)}',2)">吃力 <small>Hard</small></button>
@@ -318,13 +330,42 @@ async function saveLimit() {
 async function review(term, rating) {
   const card = document.getElementById('w-' + term);
   const answer = card.querySelector('.answer').value.trim();
+  if (answer) {
+    alert('你已经写了中文回忆。请点右侧「提交判断」让 LLM 评分；如果想自己手动评分，请先清空输入框。');
+    return;
+  }
   const res = await fetch('/api/review', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({term, rating, answer})});
+    body: JSON.stringify({term, rating, answer:''})});
   const data = await res.json();
   const hint = card.querySelector('.hint');
   hint.hidden = false;
   hint.textContent = data.message + (data.hint ? '\n' + data.hint : '');
   setTimeout(load, 900);
+}
+
+async function judge(term, btn) {
+  const card = document.getElementById('w-' + term);
+  const input = card.querySelector('.answer');
+  const answer = input.value.trim();
+  if (!answer) {
+    alert('请先在输入框写下你的中文回忆，再提交判断。');
+    input.focus();
+    return;
+  }
+  btn.textContent = '判断中…'; btn.disabled = true;
+  const res = await fetch('/api/review', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({term, rating:3, answer})});
+  const data = await res.json();
+  const hint = card.querySelector('.hint');
+  hint.hidden = false;
+  hint.textContent = data.message + (data.hint ? '\n' + data.hint : '') || data.message;
+  // 结果常驻，不自动刷新；读完由用户点「继续」再进入下一批
+  card.querySelectorAll('input, button').forEach(el => el.disabled = true);
+  const next = document.createElement('button');
+  next.className = 'next-card';
+  next.textContent = '继续下一个 →';
+  next.onclick = () => load();
+  hint.appendChild(next);
 }
 
 async function enrich(term, btn) {
@@ -460,8 +501,8 @@ def _review(server, payload: dict) -> dict:
     label = {1: "忘了", 2: "吃力", 3: "记住", 4: "轻松"}[rating]
     return {
         "ok": True,
-        "message": f"已记录 [{label}] · R={result.retention_before:.2f} · D={state.difficulty:.2f} "
-                   f"· S={state.stability:.2f} · 下次 {result.interval_days} 天后",
+        "message": f"已记录 [{label}] · 回忆率R={result.retention_before:.2f} · 难度D={state.difficulty:.2f} "
+                   f"· 稳定性S={state.stability:.2f}天 · 下次 {result.interval_days} 天后",
         "hint": ("LLM 评分：正确度 %s / 混淆度 %s。%s" % (
             f"{correctness:.2f}", f"{confusion:.2f}", hint)) if correctness is not None else "",
     }
@@ -592,8 +633,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser(description="启动 leximemo 本地网页版")
-    ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     ap.add_argument("--db", default=str(ROOT / "leximemo.db"))
     args = ap.parse_args()
 
