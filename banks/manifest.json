@@ -28,5 +28,15 @@
     "name": "GRE",
     "file": "banks/gre.csv",
     "description": "来源：kajweb/dict GRE_3（新东方词汇），6513 词"
+  },
+  "bec": {
+    "name": "商务英语 BEC",
+    "file": "banks/bec.csv",
+    "description": "来源：read-x/English BEC 初/中/高级精选，约 5854 词"
+  },
+  "global": {
+    "name": "国际英语",
+    "file": "banks/global.csv",
+    "description": "来源：read-x/English 剑桥国际英语教程 + 朗文国际英语教程，约 3657 词"
   }
 }

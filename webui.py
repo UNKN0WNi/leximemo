@@ -21,7 +21,7 @@ from leximemo.models import MemoryState, ReviewLog, iso, parse_iso, utcnow  # no
 from leximemo.scheduler import (  # noqa: E402
     PARAM_SPECS, Scheduler, calibrate_rating, default_config_dict, normalize_config,
 )
-from leximemo.storage import Store  # noqa: E402
+from leximemo.storage import Store, resolve_db_path  # noqa: E402
 from leximemo.tts import MiniMaxTTS, TTSError  # noqa: E402
 
 
@@ -635,15 +635,17 @@ def main():
     ap = argparse.ArgumentParser(description="启动 leximemo 本地网页版")
     ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
-    ap.add_argument("--db", default=str(ROOT / "leximemo.db"))
+    ap.add_argument("--db", default=None,
+                    help="数据库路径；默认在用户主目录 .leximemo/leximemo.db，并自动迁移项目内旧库")
     args = ap.parse_args()
 
-    store = Store(args.db)
+    db_path = resolve_db_path(args.db, legacy=str(ROOT / "leximemo.db"))
+    store = Store(db_path)
     added = sync_builtin_banks(store)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.store = store
     print(f"leximemo 已启动：http://{args.host}:{args.port}", flush=True)
-    print(f"数据库：{args.db} · 到期单词：{store.stats()['due']}", flush=True)
+    print(f"数据库：{db_path} · 到期单词：{store.stats()['due']}", flush=True)
     if added:
         print("内置词库本次导入：" + ", ".join(f"{k}={v}" for k, v in added.items()), flush=True)
     try:

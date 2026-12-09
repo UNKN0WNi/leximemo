@@ -13,7 +13,7 @@ from .banks import bank_options, sync_builtin_banks
 from .llm import MiniMaxClient
 from .models import MemoryState, ReviewLog, Word, iso, utcnow
 from .scheduler import Scheduler, SchedulerConfig, calibrate_rating
-from .storage import Store
+from .storage import Store, resolve_db_path
 
 
 def _client(store: Store) -> MiniMaxClient:
@@ -197,7 +197,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="leximemo", description="可调记忆曲线 + MiniMax 辅助的单词记忆系统"
     )
-    parser.add_argument("--db", default="leximemo.db", help="SQLite 数据库路径（默认 leximemo.db）")
+    parser.add_argument("--db", default=None, help="SQLite 数据库路径（默认用户主目录 .leximemo/leximemo.db）")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init-db", help="初始化数据库")
@@ -234,7 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    store = Store(args.db)
+    store = Store(resolve_db_path(args.db, legacy="leximemo.db"))
     handlers = {
         "init-db": cmd_init_db,
         "import": cmd_import,

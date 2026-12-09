@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import shutil
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -74,6 +75,29 @@ CREATE INDEX IF NOT EXISTS idx_memory_due ON memory_states(due);
 CREATE INDEX IF NOT EXISTS idx_logs_word ON review_logs(word_id);
 CREATE INDEX IF NOT EXISTS idx_word_banks_bank ON word_banks(bank_id);
 """
+
+
+def default_db_path() -> str:
+    """默认数据库放在用户主目录，避免项目目录被清理/重置时丢失学习进度。"""
+    return str(Path.home() / ".leximemo" / "leximemo.db")
+
+
+def resolve_db_path(path: str | None = None, legacy: str | None = None) -> str:
+    """确定数据库路径：显式 path 优先；否则用用户目录默认路径。
+
+    从项目内旧路径迁移：当用户目录还没有数据库、而旧的 leximemo.db 存在时，
+    把它复制到新位置，保住已有进度。迁移只做一次，之后只读新路径。
+    """
+    if path:
+        target = Path(path).expanduser()
+    else:
+        target = Path(default_db_path())
+        old = Path(legacy).expanduser() if legacy else Path("leximemo.db")
+        if not target.exists() and old.exists() and old.resolve() != target.resolve():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(old), str(target))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return str(target)
 
 
 class Store:
